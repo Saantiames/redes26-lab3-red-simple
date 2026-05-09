@@ -1,7 +1,8 @@
 simple Generator
 {
     parameters:
-        volatile double generationInterval; // sec
+        volatile double generationInterval @mutable; // segundos
+		int packetByteSize; // bytes
         @display("i=block/source");
     gates:
         output out;
@@ -11,6 +12,7 @@ simple Queue
 {
     parameters:
         volatile double serviceTime; // sec
+        int bufferSize;
         @display("i=block/queue;q=buffer");
     gates:
         input in;
@@ -41,4 +43,38 @@ network Network
     connections:
         gen.out --> queue.in;
         queue.out --> sink.in;
+}
+
+module NodeTx
+{
+    gates:
+    	output out;
+    submodules:
+        gen: Generator {
+            @display("p=70,50");
+        }
+        txBuffer: Queue {
+            @display("p=70,140");
+        }
+    connections:
+        gen.out --> txBuffer.in;
+        txBuffer.out --> out;
+    }
+
+module NodeRx
+    {
+    parameters:
+    	double rxToSinkDatarate @unit(bps) = default(1Mbps);
+    gates:
+    	input in;
+    submodules:
+        rxBuffer: Queue {
+        	@display("p=70,50");
+        }
+        sink: Sink {
+        	@display("p=70,140");
+        }
+    connections:
+        in --> rxBuffer.in;
+        rxBuffer.out --> { datarate = parent.rxToSinkDatarate; } --> sink.in;
 }
