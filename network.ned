@@ -1,8 +1,12 @@
+// ─────────────────────────────────────────────────────────────
+//  Simple modules
+// ─────────────────────────────────────────────────────────────
+
 simple Generator
 {
     parameters:
-        volatile double generationInterval @mutable; // segundos
-		int packetByteSize; // bytes
+        volatile double generationInterval @mutable @unit(s);
+        int packetByteSize @unit(B);
         @display("i=block/source");
     gates:
         output out;
@@ -11,7 +15,6 @@ simple Generator
 simple Queue
 {
     parameters:
-        volatile double serviceTime; // sec
         int bufferSize;
         @display("i=block/queue;q=buffer");
     gates:
@@ -27,28 +30,14 @@ simple Sink
         input in;
 }
 
-network Network
-{
-    @display("bgl=2");
-    submodules:
-        gen: Generator {
-            @display("p=30,30");
-        }
-        queue: Queue {
-            @display("p=130,30");
-        }
-        sink: Sink {
-            @display("p=230,30");
-        }
-    connections:
-        gen.out --> queue.in;
-        queue.out --> sink.in;
-}
+// ─────────────────────────────────────────────────────────────
+//  Compound modules
+// ─────────────────────────────────────────────────────────────
 
 module NodeTx
 {
     gates:
-    	output out;
+        output out;
     submodules:
         gen: Generator {
             @display("p=70,50");
@@ -59,22 +48,41 @@ module NodeTx
     connections:
         gen.out --> txBuffer.in;
         txBuffer.out --> out;
-    }
+}
 
 module NodeRx
-    {
+{
     parameters:
-    	double rxToSinkDatarate @unit(bps) = default(1Mbps);
+        double rxToSinkDatarate @unit(bps) = default(1Mbps);
     gates:
-    	input in;
+        input in;
     submodules:
         rxBuffer: Queue {
-        	@display("p=70,50");
+            @display("p=70,50");
         }
         sink: Sink {
-        	@display("p=70,140");
+            @display("p=70,140");
         }
     connections:
         in --> rxBuffer.in;
-        rxBuffer.out --> { datarate = parent.rxToSinkDatarate; } --> sink.in;
+        rxBuffer.out --> ned.DatarateChannel { datarate = parent.rxToSinkDatarate; } --> sink.in;
+}
+
+// ─────────────────────────────────────────────────────────────
+//  Network
+// ─────────────────────────────────────────────────────────────
+
+network Network
+{
+    parameters:
+        double txToQueueDatarate @unit(bps) = default(1Mbps);
+        double queueToRxDatarate @unit(bps) = default(1Mbps);
+        double linkDelay @unit(s) = default(100us);
+    submodules:
+        nodeTx: NodeTx;
+        queue:  Queue;
+        nodeRx: NodeRx;
+    connections:
+        nodeTx.out --> ned.DatarateChannel { datarate = parent.txToQueueDatarate; delay = parent.linkDelay; } --> queue.in;
+        queue.out  --> ned.DatarateChannel { datarate = parent.queueToRxDatarate; delay = parent.linkDelay; } --> nodeRx.in;
 }
