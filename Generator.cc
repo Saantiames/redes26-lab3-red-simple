@@ -10,6 +10,7 @@ class Generator : public cSimpleModule {
 private:
     cMessage  *sendMsgEvent;
     cStdDev    transmissionStats;
+    cOutVector packetGenVector;
 public:
     Generator();
     virtual ~Generator();
@@ -30,6 +31,7 @@ Generator::~Generator() {
 void Generator::initialize() {
     transmissionStats.setName("TotalTransmissions");
     sendMsgEvent = new cMessage("sendEvent");
+    packetGenVector.setName("packetGen");
     // First generation
     scheduleAt(simTime() + par("generationInterval"), sendMsgEvent);
 }
@@ -44,9 +46,11 @@ void Generator::handleMessage(cMessage *msg) {
         cPacket *pkt = new cPacket("packet");
         pkt->setByteLength(par("packetByteSize").intValue());
         send(pkt, "out");
+        packetGenVector.record(1);
 
+        simtime_t nextTime = simTime() + par("generationInterval");
         // Schedule next packet generation
-        scheduleAt(simTime() + par("generationInterval"), sendMsgEvent);
+        scheduleAt(nextTime, sendMsgEvent);
     }
 }
 
