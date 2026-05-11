@@ -8,14 +8,13 @@ using namespace omnetpp;
 
 class Queue : public cSimpleModule {
 private:
-    cPacketQueue buffer;
-    cMessage     *endServiceEvent;
-    long          droppedPackets;
-
-    // Statistics
-    cOutVector    bufferSizeVector;
-    cOutVector    packetDropVector;
-
+    cQueue buffer;
+    cMessage *endServiceEvent;
+    int buffersize;
+    long droppedPackets;
+    cOutVector bufferSizeVector;
+    cOutVector pocketDropVector;
+    simtime_t serviceTime;
 public:
     Queue();
     virtual ~Queue();
@@ -43,13 +42,17 @@ void Queue::initialize() {
     droppedPackets = 0;
     endServiceEvent = new cMessage("endService");
 
+    buffersize = par("bufferSize");
+    droppedPackets = 0;
+
     bufferSizeVector.setName("bufferSize");
-    packetDropVector.setName("packetDrop");
+    packetDropVector.setName("packetDrops");
+
 }
 
 // ──────────────────────────────────────────────────────────────
 void Queue::finish() {
-    recordScalar("droppedPackets", droppedPackets);
+    recordScalar("Dropped packets", droppedPackets);
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -71,31 +74,35 @@ void Queue::sendNext() {
 // ──────────────────────────────────────────────────────────────
 void Queue::handleMessage(cMessage *msg) {
 
-    // ── endService fires: channel just freed ───────────────────
+  if (buffer.getLength() >= bufferSize){
+    droppedPackets++;
+    packetDropsVector.redcord(droppedPackets);
+    delete msg;
+    return;
+  }
+
+    // if msg is signaling an endServiceEvent
     if (msg == endServiceEvent) {
         if (!buffer.isEmpty()) {
-            sendNext();           // send next; reschedule for its finish
+            // dequeue packet
+            cMessage *pkt = (cMessage*) buffer.pop();
+            
+            cChannel *channel = gate("out")->findTransmissionChannel();
+            simtime_t serviceTime = channel ? channel->calculateDuration(pkt) : SIMTIME_ZERO;
+            // send packet
+            send(pkt, "out");
+            bufferSizeVector.redcord(buffer.getLength());
+
+            // start new service
+            serviceTime = par("serviceTime");
+            scheduleAt(simTime() + serviceTime, endServiceEvent);
         }
-        // else: server goes idle — next arrival will restart it
-        bufferSizeVector.record(buffer.getLength());
         return;
-    }
-
-    // ── Incoming packet ────────────────────────────────────────
-    cPacket *pkt = check_and_cast<cPacket *>(msg);
-    int maxSize   = par("bufferSize");
-
-    if (buffer.getLength() >= maxSize) {
-        // Buffer full → drop packet
-        droppedPackets++;
-        packetDropVector.record(1);
-        delete pkt;
-    } else {
-        buffer.insert(pkt);
+    } else { // if msg is a data packet
+        // enqueue the packet
+        buffer.insert(msg);
         bufferSizeVector.record(buffer.getLength());
-
-        // If server is idle, start serving immediately.
-        // Guard against a busy channel (e.g. previous send still in progress).
+        // if the server is idle
         if (!endServiceEvent->isScheduled()) {
             cChannel *ch = gate("out")->getTransmissionChannel();
             // If channel is still busy (edge case at t=0 or after a cancel),
