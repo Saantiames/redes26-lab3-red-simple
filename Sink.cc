@@ -8,7 +8,7 @@ using namespace omnetpp;
 
 class Sink : public cSimpleModule {
 private:
-    cStdDev delayStats;
+    cStdDev   delayStats;
     cOutVector delayVector;
 public:
     Sink();
@@ -21,32 +21,25 @@ protected:
 
 Define_Module(Sink);
 
-Sink::Sink() {
-}
+Sink::Sink()  {}
+Sink::~Sink() {}
 
-Sink::~Sink() {
-}
-
-void Sink::initialize(){
-    // stats and vector names
+void Sink::initialize() {
     delayStats.setName("TotalDelay");
     delayVector.setName("Delay");
 }
 
-void Sink::finish(){
-    // stats record at the end of simulation
-    recordScalar("Avg delay", delayStats.getMean());
+void Sink::finish() {
+    recordScalar("Avg delay",        delayStats.getMean());
     recordScalar("Number of packets", delayStats.getCount());
 }
 
-void Sink::handleMessage(cMessage * msg) {
-    // compute queuing delay
+void Sink::handleMessage(cMessage *msg) {
+    // End-to-end delay = arrival time − creation time
     simtime_t delay = simTime() - msg->getCreationTime();
-    // update stats
     delayStats.collect(delay);
     delayVector.record(delay);
-    // delete msg
-    delete(msg);
+    delete msg;
 }
 
 #endif /* SINK */

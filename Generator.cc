@@ -8,8 +8,9 @@ using namespace omnetpp;
 
 class Generator : public cSimpleModule {
 private:
-    cMessage *sendMsgEvent;
-    cStdDev transmissionStats;
+    cMessage  *sendMsgEvent;
+    cStdDev    transmissionStats;
+    cOutVector packetGenVector;
 public:
     Generator();
     virtual ~Generator();
@@ -18,12 +19,10 @@ protected:
     virtual void finish();
     virtual void handleMessage(cMessage *msg);
 };
+
 Define_Module(Generator);
 
-Generator::Generator() {
-    sendMsgEvent = NULL;
-
-}
+Generator::Generator() : sendMsgEvent(nullptr) {}
 
 Generator::~Generator() {
     cancelAndDelete(sendMsgEvent);
@@ -31,26 +30,28 @@ Generator::~Generator() {
 
 void Generator::initialize() {
     transmissionStats.setName("TotalTransmissions");
-    // create the send packet
     sendMsgEvent = new cMessage("sendEvent");
-    // schedule the first event at random time
-    scheduleAt(par("generationInterval"), sendMsgEvent);
+    packetGenVector.setName("packetGen");
+    // First generation
+    scheduleAt(simTime() + par("generationInterval"), sendMsgEvent);
 }
 
-void Generator::finish() {
-}
+void Generator::finish() {}
 
 void Generator::handleMessage(cMessage *msg) {
+    if (msg == sendMsgEvent) {
+        // Create a packet with the configured byte size.
+        // The byte length is what DatarateChannels use to compute
+        // serialisation (transmission) delay: delay = bits / datarate.
+        cPacket *pkt = new cPacket("packet");
+        pkt->setByteLength(par("packetByteSize").intValue());
+        send(pkt, "out");
+        packetGenVector.record(1);
 
-    // create new packet
-    cMessage *pkt = new cMessage("packet");
-    // send to the output
-    send(pkt, "out");
-
-    // compute the new departure time
-    simtime_t departureTime = simTime() + par("generationInterval");
-    // schedule the new packet generation
-    scheduleAt(departureTime, sendMsgEvent);
+        simtime_t nextTime = simTime() + par("generationInterval");
+        // Schedule next packet generation
+        scheduleAt(nextTime, sendMsgEvent);
+    }
 }
 
 #endif /* GENERATOR */

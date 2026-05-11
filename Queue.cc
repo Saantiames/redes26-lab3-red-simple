@@ -6,15 +6,16 @@
 
 using namespace omnetpp;
 
-class Queue: public cSimpleModule {
+class Queue : public cSimpleModule {
 private:
-    cQueue buffer;
-    cMessage *endServiceEvent;
-    int buffersize;
-    long droppedPackets;
-    cOutVector bufferSizeVector;
-    cOutVector pocketDropVector;
-    simtime_t serviceTime;
+    cPacketQueue buffer;          // cPacketQueue, not cQueue
+    cMessage    *endServiceEvent;
+    int          bufferSize;
+    long         droppedPackets;
+
+    cOutVector   bufferSizeVector;
+    cOutVector   packetDropVector;
+
 public:
     Queue();
     virtual ~Queue();
@@ -22,13 +23,13 @@ protected:
     virtual void initialize();
     virtual void finish();
     virtual void handleMessage(cMessage *msg);
+private:
+    void sendNext();
 };
 
 Define_Module(Queue);
 
-Queue::Queue() {
-    endServiceEvent = NULL;
-}
+Queue::Queue() : endServiceEvent(nullptr), droppedPackets(0) {}
 
 Queue::~Queue() {
     cancelAndDelete(endServiceEvent);
@@ -36,56 +37,67 @@ Queue::~Queue() {
 
 void Queue::initialize() {
     buffer.setName("buffer");
-    endServiceEvent = new cMessage("endService");
-
-    buffersize = par("bufferSize");
     droppedPackets = 0;
+    bufferSize     = par("bufferSize");
+
+    endServiceEvent = new cMessage("endService");
 
     bufferSizeVector.setName("bufferSize");
     packetDropVector.setName("packetDrops");
-
 }
 
 void Queue::finish() {
     recordScalar("Dropped packets", droppedPackets);
 }
 
+void Queue::sendNext() {
+    cPacket *pkt = (cPacket *) buffer.pop();
+    send(pkt, "out");
+
+    // KEY FIX: ask the channel when it will finish transmitting this
+    // packet — that is the earliest moment we can send the next one.
+    // Using calculateDuration() BEFORE send() gave the wrong answer
+    // when the channel was already busy with a previous packet.
+    simtime_t txFinish =
+        gate("out")->getTransmissionChannel()->getTransmissionFinishTime();
+    scheduleAt(txFinish, endServiceEvent);
+
+    bufferSizeVector.record(buffer.getLength());
+}
+
 void Queue::handleMessage(cMessage *msg) {
 
-  if (buffer.getLength() >= bufferSize){
-    droppedPackets++;
-    packetDropsVector.redcord(droppedPackets);
-    delete msg;
-    return;
-  }
-
-    // if msg is signaling an endServiceEvent
     if (msg == endServiceEvent) {
-        // if packet in buffer, send next one
+        // Channel just freed — send next packet if waiting
         if (!buffer.isEmpty()) {
-            // dequeue packet
-            cMessage *pkt = (cMessage*) buffer.pop();
-            
-            cChannel *channel = gate("out")->findTransmissionChannel();
-            simtime_t serviceTime = channel ? channel->calculateDuration(pkt) : SIMTIME_ZERO;
-            // send packet
-            send(pkt, "out");
-            bufferSizeVector.redcord(buffer.getLength());
-
-            // start new service
-            serviceTime = par("serviceTime");
-            scheduleAt(simTime() + serviceTime, endServiceEvent);
+            sendNext();
         }
-        return;
-    } else { // if msg is a data packet
-        // enqueue the packet
-        buffer.insert(msg);
+        // else: server goes idle; next arriving packet will restart it
         bufferSizeVector.record(buffer.getLength());
-        // if the server is idle
-        if (!endServiceEvent->isScheduled()) {
-            // start the service
-            scheduleAt(simTime(), endServiceEvent);
-        }
+        return;
+    }
+
+    // Incoming packet
+    cPacket *pkt = check_and_cast<cPacket *>(msg);
+
+    if (buffer.getLength() >= bufferSize) {
+        // Buffer full → drop
+        droppedPackets++;
+        packetDropVector.record(droppedPackets);
+        delete pkt;
+        return;
+    }
+
+    buffer.insert(pkt);
+    bufferSizeVector.record(buffer.getLength());
+
+    // Restart idle server — but respect any ongoing transmission
+    if (!endServiceEvent->isScheduled()) {
+        cChannel  *ch      = gate("out")->getTransmissionChannel();
+        simtime_t earliest = (ch && ch->isBusy())
+                             ? ch->getTransmissionFinishTime()
+                             : simTime();
+        scheduleAt(earliest, endServiceEvent);
     }
 }
 
