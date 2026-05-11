@@ -8,13 +8,14 @@ using namespace omnetpp;
 
 class Queue : public cSimpleModule {
 private:
-    cQueue buffer;
-    cMessage *endServiceEvent;
-    int buffersize;
-    long droppedPackets;
-    cOutVector bufferSizeVector;
-    cOutVector packetDropVector;
-    simtime_t serviceTime;
+    cPacketQueue buffer;          // cPacketQueue, not cQueue
+    cMessage    *endServiceEvent;
+    int          bufferSize;
+    long         droppedPackets;
+
+    cOutVector   bufferSizeVector;
+    cOutVector   packetDropVector;
+
 public:
     Queue();
     virtual ~Queue();
@@ -22,89 +23,81 @@ protected:
     virtual void initialize();
     virtual void finish();
     virtual void handleMessage(cMessage *msg);
-
 private:
-    void sendNext();          // pop + send + reschedule endService
+    void sendNext();
 };
 
 Define_Module(Queue);
 
-// ──────────────────────────────────────────────────────────────
 Queue::Queue() : endServiceEvent(nullptr), droppedPackets(0) {}
 
 Queue::~Queue() {
     cancelAndDelete(endServiceEvent);
 }
 
-// ──────────────────────────────────────────────────────────────
 void Queue::initialize() {
     buffer.setName("buffer");
     droppedPackets = 0;
-    endServiceEvent = new cMessage("endService");
+    bufferSize     = par("bufferSize");
 
-    buffersize = par("bufferSize");
-    droppedPackets = 0;
+    endServiceEvent = new cMessage("endService");
 
     bufferSizeVector.setName("bufferSize");
     packetDropVector.setName("packetDrops");
-
 }
 
-// ──────────────────────────────────────────────────────────────
 void Queue::finish() {
     recordScalar("Dropped packets", droppedPackets);
 }
 
-// ──────────────────────────────────────────────────────────────
-//  Helper: send the front packet and schedule endService for when
-//  the DatarateChannel finishes serialising it.
-//  Only call this when the buffer is non-empty AND server is idle.
 void Queue::sendNext() {
     cPacket *pkt = (cPacket *) buffer.pop();
     send(pkt, "out");
 
-    // The channel now knows exactly when it will finish sending
-    // the last bit of this packet.  We must not send again before
-    // that moment — hence we schedule endService there.
+    // KEY FIX: ask the channel when it will finish transmitting this
+    // packet — that is the earliest moment we can send the next one.
+    // Using calculateDuration() BEFORE send() gave the wrong answer
+    // when the channel was already busy with a previous packet.
     simtime_t txFinish =
         gate("out")->getTransmissionChannel()->getTransmissionFinishTime();
     scheduleAt(txFinish, endServiceEvent);
+
+    bufferSizeVector.record(buffer.getLength());
 }
 
-// ──────────────────────────────────────────────────────────────
 void Queue::handleMessage(cMessage *msg) {
-    // if msg is signaling an endServiceEvent
-    if (msg == endServiceEvent) {
-        if (!buffer.isEmpty()) {
-            // dequeue packet
-            sendNext();
-            bufferSizeVector.record(buffer.getLength());
-        }
-        return;
-    } else { // if msg is a data packet
-        // enqueue the packet
-        if (buffer.getLength() >= buffersize){
-          droppedPackets++;
-          packetDropVector.record(droppedPackets);
-          delete msg;
-          return;
-        }
 
-        buffer.insert(msg);
-        bufferSizeVector.record(buffer.getLength());
-        // if the server is idle
-        if (!endServiceEvent->isScheduled()) {
-            cChannel *ch = gate("out")->getTransmissionChannel();
-            // If channel is still busy (edge case at t=0 or after a cancel),
-            // wait for it; otherwise start now.
-            simtime_t earliest = (ch && ch->isBusy())
-                                 ? ch->getTransmissionFinishTime()
-                                 : simTime();
-            // Schedule a zero-delay (or minimal-delay) endService so that
-            // sendNext() is called from handleMessage context, keeping the
-            // flow uniform.
-            scheduleAt(earliest, endServiceEvent);
+    if (msg == endServiceEvent) {
+        // Channel just freed — send next packet if waiting
+        if (!buffer.isEmpty()) {
+            sendNext();
         }
+        // else: server goes idle; next arriving packet will restart it
+        bufferSizeVector.record(buffer.getLength());
+        return;
+    }
+
+    // Incoming packet
+    cPacket *pkt = check_and_cast<cPacket *>(msg);
+
+    if (buffer.getLength() >= bufferSize) {
+        // Buffer full → drop
+        droppedPackets++;
+        packetDropVector.record(droppedPackets);
+        delete pkt;
+        return;
+    }
+
+    buffer.insert(pkt);
+    bufferSizeVector.record(buffer.getLength());
+
+    // Restart idle server — but respect any ongoing transmission
+    if (!endServiceEvent->isScheduled()) {
+        cChannel  *ch      = gate("out")->getTransmissionChannel();
+        simtime_t earliest = (ch && ch->isBusy())
+                             ? ch->getTransmissionFinishTime()
+                             : simTime();
+        scheduleAt(earliest, endServiceEvent);
     }
 }
 
