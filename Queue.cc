@@ -13,7 +13,7 @@ private:
     int buffersize;
     long droppedPackets;
     cOutVector bufferSizeVector;
-    cOutVector pocketDropVector;
+    cOutVector packetDropVector;
     simtime_t serviceTime;
 public:
     Queue();
@@ -73,33 +73,23 @@ void Queue::sendNext() {
 
 // ──────────────────────────────────────────────────────────────
 void Queue::handleMessage(cMessage *msg) {
-
-  if (buffer.getLength() >= bufferSize){
-    droppedPackets++;
-    packetDropsVector.redcord(droppedPackets);
-    delete msg;
-    return;
-  }
-
     // if msg is signaling an endServiceEvent
     if (msg == endServiceEvent) {
         if (!buffer.isEmpty()) {
             // dequeue packet
-            cMessage *pkt = (cMessage*) buffer.pop();
-            
-            cChannel *channel = gate("out")->findTransmissionChannel();
-            simtime_t serviceTime = channel ? channel->calculateDuration(pkt) : SIMTIME_ZERO;
-            // send packet
-            send(pkt, "out");
-            bufferSizeVector.redcord(buffer.getLength());
-
-            // start new service
-            serviceTime = par("serviceTime");
-            scheduleAt(simTime() + serviceTime, endServiceEvent);
+            sendNext();
+            bufferSizeVector.record(buffer.getLength());
         }
         return;
     } else { // if msg is a data packet
         // enqueue the packet
+        if (buffer.getLength() >= buffersize){
+          droppedPackets++;
+          packetDropVector.record(droppedPackets);
+          delete msg;
+          return;
+        }
+
         buffer.insert(msg);
         bufferSizeVector.record(buffer.getLength());
         // if the server is idle
