@@ -1,6 +1,6 @@
-// ─────────────────────────────────────────────────────────────
+// -------------------------------------------------------------
 //  Simple modules
-// ─────────────────────────────────────────────────────────────
+// -------------------------------------------------------------
 
 simple Generator
 {
@@ -18,7 +18,7 @@ simple Queue
         int bufferSize;
         @display("i=block/queue;q=buffer");
     gates:
-        input in;
+        input  in;
         output out;
 }
 
@@ -30,59 +30,80 @@ simple Sink
         input in;
 }
 
-// ─────────────────────────────────────────────────────────────
+// -- New transport simple modules ------------------------------
+
+simple TransportTx
+{
+    parameters:
+        int bufferSize;
+        @display("i=block/queue;q=buffer");
+    gates:
+        input  fromApp;       // packets from Generator
+        inout  toNet;         // data out ($o) / feedback in ($i)
+}
+
+simple TransportRx
+{
+    parameters:
+        int bufferSize;
+        @display("i=block/queue;q=buffer");
+    gates:
+        output toApp;         // packets to Sink
+        inout  toNet;         // data in ($i) / feedback out ($o)
+}
+
+// -------------------------------------------------------------
 //  Compound modules
-// ─────────────────────────────────────────────────────────────
+// -------------------------------------------------------------
 
 module NodeTx
 {
     gates:
-        output out;
+        inout out;            // bidirectional: data out / feedback in
     submodules:
-        gen: Generator {
-            @display("p=70,50");
-        }
-        txBuffer: Queue {
-            @display("p=70,140");
-        }
+        gen:       Generator   { @display("p=70,50");  }
+        transport: TransportTx { @display("p=70,140"); }
     connections:
-        gen.out --> txBuffer.in;
-        txBuffer.out --> out;
+        gen.out           --> transport.fromApp;
+        transport.toNet   <--> out;
 }
 
 module NodeRx
 {
-    parameters:
-        double rxToSinkDatarate @unit(bps) = default(1Mbps);
     gates:
-        input in;
+        inout in;             // bidirectional: data in / feedback out
     submodules:
-        rxBuffer: Queue {
-            @display("p=70,50");
-        }
-        sink: Sink {
-            @display("p=70,140");
-        }
+        transport: TransportRx { @display("p=70,50");  }
+        sink:      Sink        { @display("p=70,140"); }
     connections:
-        in --> rxBuffer.in;
-        rxBuffer.out --> ned.DatarateChannel { datarate = parent.rxToSinkDatarate; } --> sink.in;
+        in                <--> transport.toNet;
+        transport.toApp   --> sink.in;
 }
 
-// ─────────────────────────────────────────────────────────────
+// -------------------------------------------------------------
 //  Network
-// ─────────────────────────────────────────────────────────────
+// -------------------------------------------------------------
 
 network Network
 {
     parameters:
-        double txToQueueDatarate @unit(bps) = default(1Mbps);
-        double queueToRxDatarate @unit(bps) = default(1Mbps);
-        double linkDelay @unit(s) = default(100us);
+        double txToQueueDatarate    @unit(bps) = default(1Mbps);
+        double queueToRxDatarate    @unit(bps) = default(1Mbps);
+        double feedbackDatarate     @unit(bps) = default(1Mbps);
+        double linkDelay            @unit(s)   = default(100us);
+
     submodules:
-        nodeTx: NodeTx;
-        queue:  Queue;
-        nodeRx: NodeRx;
+        nodeTx:        NodeTx { @display("p=80,150");  }
+        queue:         Queue  { @display("p=250,150"); }
+        feedbackQueue: Queue  { @display("p=250,260"); }
+        nodeRx:        NodeRx { @display("p=420,150"); }
+
     connections:
-        nodeTx.out --> ned.DatarateChannel { datarate = parent.txToQueueDatarate; delay = parent.linkDelay; } --> queue.in;
-        queue.out  --> ned.DatarateChannel { datarate = parent.queueToRxDatarate; delay = parent.linkDelay; } --> nodeRx.in;
+        // -- Forward path (data) ------------------------------
+        nodeTx.out$o --> ned.DatarateChannel { datarate = parent.txToQueueDatarate; delay = parent.linkDelay; } --> queue.in;
+        queue.out    --> ned.DatarateChannel { datarate = parent.queueToRxDatarate; delay = parent.linkDelay; } --> nodeRx.in$i;
+
+        // -- Return path (feedback) ---------------------------
+        nodeRx.in$o       --> ned.DatarateChannel { datarate = parent.feedbackDatarate; delay = parent.linkDelay; } --> feedbackQueue.in;
+        feedbackQueue.out --> ned.DatarateChannel { datarate = parent.feedbackDatarate; delay = parent.linkDelay; } --> nodeTx.out$i;
 }
