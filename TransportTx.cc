@@ -34,7 +34,7 @@ using namespace omnetpp;
  *  kind        = 1  →  congestión detectada por el receptor
  *  byteLength  →  valor rwnd (slots libres en el búfer rx, en paquetes)
  *
- * Cableado de compuertas
+ * Cableado de gates (compuertas)
  * ───────────
  *  fromApp       ← Generator.out
  *  toNet$o (out) → queue.in           (ruta de salida de datos)
@@ -190,10 +190,12 @@ void TransportTx::sendOnePacket() {
 //   fb->getByteLength()  →  rwnd
 //   fb->getKind()        →  0 = OK,  1 = congestionado
 void TransportTx::onFeedback(cPacket *fb) {
-
     // Decodificamos rwnd del feedback
     int newRwnd = (int) fb->getByteLength();
-    // No me gusta esto, hoy voy a hablar con los profes y confirmo solución
+    // No me gusta esta solución, pero lo dejo a criterio de ustedes si quieren
+    // dejar simple el diseño o quieren complejizarlo
+    // El profe me dijo que mientras expliquemos nuestra decisión y razonemos 
+    // sobre ella, está bien.
     rwnd = (newRwnd >= 1) ? newRwnd : 1;    // Dejamos mínimo en 1 para evitar deadlock
 
     // Si recibimos confirmación de un paquete, sabemos que no está en vuelo -> bajamos contador nuestro 
@@ -207,6 +209,9 @@ void TransportTx::onFeedback(cPacket *fb) {
         EV << "TransportTx [CONGESTION] cwnd → " << cwnd << "\n";
     } else {
         // AI (cap en bufferSize)
+        // Esto está raro porque hace un +1 siempre
+        // idealmente estaría bueno tener un treshold como en Tahoe
+        // y crecer exponencialmente hasta ese treshold
         cwnd = std::min((double)bufferSize, cwnd + 1.0);
         EV << "TransportTx [OK] cwnd → " << cwnd << "\n";
     }

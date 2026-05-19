@@ -1,0 +1,192 @@
+#ifndef TRANSPORT_RX
+#define TRANSPORT_RX
+
+#include <string.h>
+#include <omnetpp.h>
+
+using namespace omnetpp;
+
+/**
+ * TransportRx  —  Transporte del lado receptor con feedback rwnd
+ * ══════════════════════════════════════════════════════════
+ *
+ * Responsabilidades
+ * ────────────────
+ *  • Almacena temporalmente paquetes de datos entrantes y los drena hacia el sink.
+ *  • Después de cada paquete recibido, envía un paquete de feedback devuelta a TransportTx.
+ *
+ * Computación rwnd
+ * ─────────────────
+ *  rwnd = bufferSize - buffer.getLength()
+ *
+ *  Este es el número de slots libres en el búfer receptor.
+ *  Es enviado en cada paquete de feedback para que TransportTx pueda aplicar
+ *  control de flujo (effectiveWindow = min(rwnd, cwnd)).
+ *
+ * Señal de congestión
+ * ─────────────────
+ *  kind = 0  →  OK        (ocupación del búfer < congestionThreshold)
+ *  kind = 1  →  Congested (ocupación del búfer ≥ congestionThreshold)
+ *
+ *  Este threshold lo establecemos a 80 % del bufferSize por defecto.
+ *  Esto le advierte tempranamente a TransportTx antes de que el búfer se llene.
+ *
+ * Codificación de paquetes de feedback
+ * ────────────────────────
+ *  fb->setByteLength(rwnd)  — rwnd en paquetes, establecido en el campo length
+ *  fb->setKind(0 or 1)      — señal de congestión, establecida en el campo kind
+ *
+ * Cableado de gates (compuertas)
+ * ───────────
+ *  toNet$i (in)   ← queue.out          (ruta de salida de datos)
+ *  toNet$o (out)  → feedbackQueue.in   (ruta de retorno de feedback)
+ *  toApp          → sink.in            (drenaje de datos)
+ */
+
+class TransportRx : public cSimpleModule {
+private:
+    // ── Búfer Rx ────────────────────────────────────────────
+    cPacketQueue  buffer;
+    int           bufferSize;
+    long          droppedPackets;
+
+    // ── Service event del canal (se drena al Sink) ────────────────
+    cMessage     *endServiceEvent;
+
+    // ── Parametros de flujo / congestión ─────────────────────────
+    int           congestionThreshold;  // Ocupación del búfer that triggers kind=1
+
+    // ── Contador ─────────────────────────────────────────────
+    long          packetsReceived;
+
+    // ── Instrumentación ──────────────────────────────────────
+    cOutVector    bufferSizeVector;
+    cOutVector    packetDropVector;
+    cOutVector    rwndVector;
+    cOutVector    feedbackKindVector;
+
+public:
+    TransportRx();
+    virtual ~TransportRx();
+
+protected:
+    virtual void initialize();
+    virtual void finish();
+    virtual void handleMessage(cMessage *msg);
+
+private:
+    int  computeRwnd() const { return bufferSize - buffer.getLength(); }
+    void sendNext();
+    void sendFeedback();
+};
+
+Define_Module(TransportRx);
+
+TransportRx::TransportRx()
+    : endServiceEvent(nullptr),
+      bufferSize(0), droppedPackets(0),
+      congestionThreshold(0), packetsReceived(0) {}
+
+TransportRx::~TransportRx() {
+    cancelAndDelete(endServiceEvent);
+}
+
+void TransportRx::initialize() {
+    bufferSize          = par("bufferSize");
+    congestionThreshold = (int)(bufferSize * 0.8); // 80 % 
+
+    buffer.setName("rxBuffer");
+    endServiceEvent = new cMessage("endService");
+
+    bufferSizeVector.setName("bufferSize");
+    packetDropVector.setName("packetDrops");
+    rwndVector.setName("rwnd");
+    feedbackKindVector.setName("feedbackKind");
+}
+
+void TransportRx::finish() {
+    recordScalar("RX dropped packets", droppedPackets);
+    recordScalar("Packets received",   packetsReceived);
+}
+
+void TransportRx::handleMessage(cMessage *msg) {
+
+    // Caso a: Nos llega un End-of-service → termino de enviarse el paquete 
+    // anterior al sink -> mandamos otro
+    if (msg == endServiceEvent) {
+        if (!buffer.isEmpty()) {
+            sendNext();
+        }
+        bufferSizeVector.record(buffer.getLength());
+        return;
+    }
+
+    // Si no es EOS, asumimos que recibimos paquete de la red en toNet$i
+    cPacket *pkt = check_and_cast<cPacket *>(msg);
+    packetsReceived++;
+
+    if (buffer.getLength() >= bufferSize) {
+        // Búfer lleno — drop y le avisamos a Tx
+        droppedPackets++;
+        packetDropVector.record(droppedPackets);
+        delete pkt;
+        sendFeedback();   // rwnd=0, congestión kind=1
+        return;
+    }
+
+    buffer.insert(pkt);
+    bufferSizeVector.record(buffer.getLength());
+
+    // Mandamos feedback por cada paquete recibido
+    sendFeedback();
+
+    if (!endServiceEvent->isScheduled()) {
+        scheduleAt(simTime(), endServiceEvent);
+    }
+}
+
+void TransportRx::sendNext() {
+    cPacket *pkt = (cPacket *) buffer.pop();
+    send(pkt, "toApp");
+
+    cChannel *ch = gate("toApp")->getTransmissionChannel();
+
+    scheduleAt(ch->getTransmissionFinishTime(), endServiceEvent);
+
+    bufferSizeVector.record(buffer.getLength());
+}
+
+// Manda un paquete de feedback que tiene:
+//   byteLength = rwnd
+//   kind       = 0 (OK) o 1 (congestionado)
+void TransportRx::sendFeedback() {
+    int rwnd = computeRwnd();         // slots libres en el búfer
+    int kind = (buffer.getLength() >= congestionThreshold) ? 1 : 0;
+
+    cPacket *fb = new cPacket("feedback");
+    fb->setByteLength(rwnd);          // codificamos rwnd en el campo length
+    fb->setKind(kind);                // codificamos señal de congestión en kind
+
+    send(fb, "toNet$o");
+
+    rwndVector.record(rwnd);
+    feedbackKindVector.record(kind);
+
+    EV << "TransportRx: feedback sent — rwnd=" << rwnd
+       << "  kind=" << kind
+       << "  bufOcc=" << buffer.getLength() << "/" << bufferSize << "\n";
+}
+
+#endif /* TRANSPORT_RX */
+
+
+
+
+
+
+
+
+
+
+
+
