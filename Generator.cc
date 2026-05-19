@@ -11,6 +11,7 @@ private:
     cMessage  *sendMsgEvent;
     cStdDev    transmissionStats;
     cOutVector packetGenVector;
+    long packetsGenerated;
 public:
     Generator();
     virtual ~Generator();
@@ -32,11 +33,16 @@ void Generator::initialize() {
     transmissionStats.setName("TotalTransmissions");
     sendMsgEvent = new cMessage("sendEvent");
     packetGenVector.setName("packetGen");
+    packetsGenerated = 0;
     // First generation
     scheduleAt(simTime() + par("generationInterval"), sendMsgEvent);
 }
 
-void Generator::finish() {}
+void Generator::finish() {
+    // Grabamos el total de paquetes que se generaron durante toda la simulación
+    // Usamos el contador del vector packetGenVector (Para el punto 6)
+    recordScalar("TotalPacketsGenerated", packetsGenerated);
+}
 
 void Generator::handleMessage(cMessage *msg) {
     if (msg == sendMsgEvent) {
@@ -47,6 +53,7 @@ void Generator::handleMessage(cMessage *msg) {
         pkt->setByteLength(par("packetByteSize").intValue());
         send(pkt, "out");
         packetGenVector.record(1);
+        packetsGenerated++;
 
         simtime_t nextTime = simTime() + par("generationInterval");
         // Schedule next packet generation
