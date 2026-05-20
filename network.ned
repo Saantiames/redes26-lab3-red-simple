@@ -68,6 +68,8 @@ module NodeTx
 
 module NodeRx
 {
+    parameters:
+        double rxToSinkDatarate @unit(bps) = default(1Mbps);
     gates:
         inout in;             // bidireccional: data in / feedback out
     submodules:
@@ -75,7 +77,7 @@ module NodeRx
         sink:      Sink        { @display("p=70,140"); }
     connections:
         in                <--> transport.toNet;
-        transport.toApp   --> sink.in;
+        transport.toApp   --> ned.DatarateChannel { datarate = parent.rxToSinkDatarate; } --> sink.in;
 }
 
 // -------------------------------------------------------------
