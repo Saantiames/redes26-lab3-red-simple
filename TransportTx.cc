@@ -45,7 +45,6 @@ class TransportTx : public cSimpleModule {
 private:
     // ── Búfer Tx ────────────────────────────────────────────
     cPacketQueue  buffer;
-    int           bufferSize;
     long          droppedPackets;
 
     // ── Channel service event ────────────────────────────────
@@ -55,9 +54,9 @@ private:
     int           rwnd;      // ventana del receptor (paquetes) — actualizada desde feedback
     double        cwnd;      // ventana de congestión (paquetes) — mantenida localmente
     int           inFlight;  // paquetes mandados pero todavía no confirmados
+    double        ssthresh;
 
     // ── Instrumentación ──────────────────────────────────────
-    cOutVector    bufferSizeVector;
     cOutVector    packetDropVector;
     cOutVector    rwndVector;
     cOutVector    cwndVector;
@@ -86,15 +85,16 @@ Define_Module(TransportTx);
 
 TransportTx::TransportTx()
     : endServiceEvent(nullptr),
-      bufferSize(0), droppedPackets(0),
-      rwnd(1), cwnd(1.0), inFlight(0) {}
+    droppedPackets(0),
+      rwnd(1), cwnd(1.0), ssthresh(0.0), 
+      inFlight(0) {}
 
 TransportTx::~TransportTx() {
     cancelAndDelete(endServiceEvent);
 }
 
 void TransportTx::initialize() {
-    bufferSize = par("bufferSize");
+    ssthresh   = par("ssthresh");    // umbral inicial, configurable en omnetpp.ini
     buffer.setName("txBuffer");
 
     // Arrancamos conservadores hasta que llegue el primer paquete
@@ -104,10 +104,10 @@ void TransportTx::initialize() {
 
     endServiceEvent = new cMessage("endService");
 
-    bufferSizeVector.setName("bufferSize");
     packetDropVector.setName("packetDrops");
     rwndVector.setName("rwnd");
     cwndVector.setName("cwnd");
+    ssthreshVector.setName("ssthresh");
     inFlightVector.setName("inFlight");
     effectiveWindowVector.setName("effectiveWindow");
 }
@@ -115,6 +115,7 @@ void TransportTx::initialize() {
 void TransportTx::finish() {
     recordScalar("TX dropped packets", droppedPackets);
     recordScalar("cwnd final",         cwnd);
+    recordScalar("ssthresh final",     ssthresh);
     recordScalar("rwnd final",         rwnd);
 }
 
@@ -124,7 +125,6 @@ void TransportTx::handleMessage(cMessage *msg) {
     // Ptimer caso: Canal terminó una transmisión → intentamos mandar más
     if (msg == endServiceEvent) {
         trySendPackets();
-        bufferSizeVector.record(buffer.getLength());
         return;
     }
     // Si no, verificamos si es un paquete de feedback llegando del canal de return
@@ -138,16 +138,7 @@ void TransportTx::handleMessage(cMessage *msg) {
     // descarte que es un paquete que tenemos que enviar de la app y vamos
     // a intentar guardarlo en el buffer
     cPacket *pkt = check_and_cast<cPacket *>(msg);
-    // si se nos llenó el búfer, dropeamos insta nashe
-    if (buffer.getLength() >= bufferSize) {
-        droppedPackets++;
-        packetDropVector.record(droppedPackets);
-        delete pkt;
-        return;
-    }
-    // si tenemos el bufer libre, lo insertamos
     buffer.insert(pkt);
-    bufferSizeVector.record(buffer.getLength());
 
     // Empezamos a mandar si el canal esta quieto
     if (!endServiceEvent->isScheduled()) {
@@ -181,7 +172,6 @@ void TransportTx::sendOnePacket() {
         gate("toNet$o")->getTransmissionChannel()->getTransmissionFinishTime();
     scheduleAt(txFinish, endServiceEvent);
 
-    bufferSizeVector.record(buffer.getLength());
     inFlightVector.record(inFlight);
 }
 
@@ -208,11 +198,11 @@ void TransportTx::onFeedback(cPacket *fb) {
         cwnd = std::max(1.0, cwnd / 2.0);
         EV << "TransportTx [CONGESTION] cwnd → " << cwnd << "\n";
     } else {
-        // AI (cap en bufferSize)
+        // AI
         // Esto está raro porque hace un +1 siempre
         // idealmente estaría bueno tener un treshold como en Tahoe
         // y crecer exponencialmente hasta ese treshold
-        cwnd = std::min((double)bufferSize, cwnd + 1.0);
+        cwnd = cwnd + 1.0;
         EV << "TransportTx [OK] cwnd → " << cwnd << "\n";
     }
 
