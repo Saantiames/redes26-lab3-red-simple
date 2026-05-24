@@ -6,6 +6,12 @@
 
 using namespace omnetpp;
 
+enum PacketKind {
+    DATA = 1,
+    ACK = 2,
+    WINDOW_UPDATE = 3
+    };
+
 class Queue : public cSimpleModule {
 private:
     cPacketQueue buffer;          // cPacketQueue, not cQueue
@@ -25,6 +31,7 @@ protected:
     virtual void handleMessage(cMessage *msg);
 private:
     void sendNext();
+    void maybeMarkPacket(cPacket *pkt);
 };
 
 Define_Module(Queue);
@@ -34,6 +41,21 @@ Queue::Queue() : endServiceEvent(nullptr), droppedPackets(0) {}
 Queue::~Queue() {
     cancelAndDelete(endServiceEvent);
 }
+
+void Queue :: maybeMarkPacket(cPacket *pkt){
+    int threshold = (int) (bufferSize * 0.8);
+
+    if (buffer.getLength() >= threshold) {
+
+        if (!pkt->hasPar("ecn")) {
+            pkt->addPar("ecn") = true;
+        } else {
+            pkt->par("ecn").setBoolValue(true);
+        }
+    }
+}
+
+
 
 void Queue::initialize() {
     buffer.setName("buffer");
@@ -79,6 +101,8 @@ void Queue::handleMessage(cMessage *msg) {
 
     // Incoming packet
     cPacket *pkt = check_and_cast<cPacket *>(msg);
+   
+   
 
     if (buffer.getLength() >= bufferSize) {
         // Buffer full → drop
@@ -86,6 +110,10 @@ void Queue::handleMessage(cMessage *msg) {
         packetDropVector.record(droppedPackets);
         delete pkt;
         return;
+    }
+    
+    if (pkt->getKind() == DATA){
+    maybeMarkPacket(pkt);
     }
 
     buffer.insert(pkt);
