@@ -98,10 +98,15 @@ TransportTx::~TransportTx() {
 }
 
 void TransportTx::initialize() {
-    ssthresh   = par("ssthresh");    // umbral inicial, configurable en omnetpp.ini
+    ssthresh   = par("ssthresh");    // umbral inicial, configurado en el .ned
+    // decisión de diseño: usar un threshold al estilo tahoe/reno, explicado en 
+    // como implementamos el control de congestión.
     buffer.setName("txBuffer");
 
     // Arrancamos conservadores hasta que llegue el primer paquete
+    // Decisión de diseño: como no sabemos el tamaño exacto del buffer del 
+    // receptor hasta que nos avise, nos parece obligatorio arrancar lo más
+    // conservadores posibles: effectiveWindow = 1 (cwnd=1, rwnd=1).
     cwnd     = 1.0;
     rwnd     = 1;
     inFlight = 0;
@@ -125,7 +130,6 @@ void TransportTx::finish() {
 }
 
 void TransportTx::handleMessage(cMessage *msg) {
-
     // Primero verificamos si es un mensaje de fin de servicio
     // Ptimer caso: Canal terminó una transmisión → intentamos mandar más
     if (msg == endServiceEvent) {
@@ -156,7 +160,7 @@ void TransportTx::handleMessage(cMessage *msg) {
 void TransportTx::trySendPackets() {
     while (inFlight < effectiveWindow() && !buffer.isEmpty()) {
         cChannel *ch = gate("toNet$o")->getTransmissionChannel();
-        if (ch && ch->isBusy()) {
+        if (ch->isBusy()) {
             // Canal ocupado — agendamos despertar el programa cuando se desocupe
             if (!endServiceEvent->isScheduled()) {
                 scheduleAt(ch->getTransmissionFinishTime(), endServiceEvent);
@@ -185,30 +189,40 @@ void TransportTx::sendOnePacket() {
 //   fb->getKind()        →  0 = OK,  1 = congestionado
 void TransportTx::onFeedback(cPacket *fb) {
     // Decodificamos rwnd del feedback
-    int newRwnd = (int) fb->getByteLength();
-    // No me gusta esta solución, pero lo dejo a criterio de ustedes si quieren
-    // dejar simple el diseño o quieren complejizarlo
-    // El profe me dijo que mientras expliquemos nuestra decisión y razonemos 
-    // sobre ella, está bien.
-    rwnd = (newRwnd >= 1) ? newRwnd : 1;    // Dejamos mínimo en 1 para evitar deadlock
+    int trueRwnd = (int) fb->getByteLength();
+    // Decisión de diseño: dejamos un mínimo de rwnd=1 para evitar deadlock
+    // Esto es una solución muy simple pero tiene el riesgo de pérdida de 
+    // paquetes. Esta es la famosa solución stop and wait.
+    rwnd = (trueRwnd >= 1) ? trueRwnd : 1;
 
-    // Si recibimos confirmación de un paquete, sabemos que no está en vuelo -> bajamos contador nuestro 
+    // Si recibimos confirmación de un paquete, sabemos que no está en vuelo 
+    // -> bajamos contador nuestro 
     if (inFlight > 0) inFlight--;
 
     // Actualizamos cwnd basado en señal de congestión
     // nota: usamos EV para debug
     if (fb->getKind() == 1) {
+        // decisión de diseño: aplicamos MD:
+        // a la ventana de congestión: cada vez que recibimos un paquete de
+        //                             feedback con señal de congestión.
+        // al threshold: solo la primera vez, hasta que la cola se 
+        //               descongestione.
+        // esto permite por un lado evitar pérdida de paquetes si la cola se llena
+        // y por otro lado recuperarnos rápido una vez que la congestión se alivie.
         double oldcwnd = cwnd;
-        cwnd     = std::max(1.0, cwnd / 2.0);
-        if (!inCongestion) {        // ? solo MD una vez por episodio
+        cwnd     = std::max(1.0, cwnd / 1.1);
+        if (!inCongestion) {
             inCongestion = true;
             ssthresh = std::max(1.0, oldcwnd / 2.0);
             EV << "TransportTx [CONGESTION] cwnd → " << cwnd << "\n";
         }
-
+    // decisión de diseño: si la ventana es menor al treshold, vamos en slow 
+    // start hasta alcanzar el threshold.
     } else if (cwnd < ssthresh) {
-        // Slow Start: crecimiento exponencial
+        // sabemos que terminó la congestion si recibimos un paquete sin ECN
+        // por tanto, reseteamos la flag de congestión.
         inCongestion = false;
+        //
         cwnd += 1.0;
         EV << "TransportTx [SLOW START] cwnd?" << cwnd << "\n";
     } else {

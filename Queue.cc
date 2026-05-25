@@ -43,7 +43,7 @@ Queue::~Queue() {
 }
 
 void Queue :: maybeMarkPacket(cPacket *pkt){
-    int threshold = (int) (bufferSize * 0.8);
+    int threshold = (int) (bufferSize * 0.9); // 90% del buffer
 
     if (buffer.getLength() >= threshold) {
 

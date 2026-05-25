@@ -23,14 +23,6 @@ using namespace omnetpp;
  *  Es enviado en cada paquete de feedback para que TransportTx pueda aplicar
  *  control de flujo (effectiveWindow = min(rwnd, cwnd)).
  *
- * Señal de congestión
- * ─────────────────
- *  kind = 0  →  OK        (ocupación del búfer < congestionThreshold)
- *  kind = 1  →  Congested (ocupación del búfer ≥ congestionThreshold)
- *
- *  Este threshold lo establecemos a 80 % del bufferSize por defecto.
- *  Esto le advierte tempranamente a TransportTx antes de que el búfer se llene.
- *
  * Codificación de paquetes de feedback
  * ────────────────────────
  *  fb->setByteLength(rwnd)  — rwnd en paquetes, establecido en el campo length
@@ -52,9 +44,6 @@ private:
 
     // ── Service event del canal (se drena al Sink) ────────────────
     cMessage     *endServiceEvent;
-
-    // ── Parametros de flujo / congestión ─────────────────────────
-    int           congestionThreshold;  // Ocupación del búfer that triggers kind=1
 
     // ── Contador ─────────────────────────────────────────────
     long          packetsReceived;
@@ -86,7 +75,7 @@ Define_Module(TransportRx);
 TransportRx::TransportRx()
     : endServiceEvent(nullptr),
       bufferSize(0), droppedPackets(0),
-      congestionThreshold(0), packetsReceived(0) {}
+      packetsReceived(0) {}
 
 TransportRx::~TransportRx() {
     cancelAndDelete(endServiceEvent);
@@ -95,7 +84,6 @@ TransportRx::~TransportRx() {
 
 void TransportRx::initialize() {
     bufferSize          = par("bufferSize");
-    congestionThreshold = (int)(bufferSize * 0.8); // 80 % 
 
     buffer.setName("rxBuffer");
     endServiceEvent = new cMessage("endService");
@@ -115,8 +103,7 @@ void TransportRx::finish() {
 }
 
 void TransportRx::handleMessage(cMessage *msg) {
-
-    // Caso a: Nos llega un End-of-service → termino de enviarse el paquete 
+    // Caso a: Nos llega un End-of-service -> termino de enviarse el paquete 
     // anterior al sink -> mandamos otro
     if (msg == endServiceEvent) {
         if (!buffer.isEmpty()) {
@@ -126,6 +113,7 @@ void TransportRx::handleMessage(cMessage *msg) {
         return;
     }
 
+    // Caso b: Nos llega un mensaje de sendFeedbackEvent -> mandamos el próximo feedback
     else if (msg == sendFeedbackEvent) {
         if (!feedbackQueue.isEmpty()) {
             cPacket *fb = (cPacket *) feedbackQueue.pop();
@@ -133,30 +121,29 @@ void TransportRx::handleMessage(cMessage *msg) {
                << "  kind=" << fb->getKind() << "\n";
             send(fb, "toNet$o");
 
-
             // Si quedan más, agendamos el próximo
             if (!feedbackQueue.isEmpty()) {
                 cChannel *ch = gate("toNet$o")->findTransmissionChannel();
-                simtime_t when = (ch && ch->isBusy())
+                simtime_t time = (ch->isBusy())
                                  ? ch->getTransmissionFinishTime()
                                  : simTime();
-                scheduleAt(when, sendFeedbackEvent);
+                scheduleAt(time, sendFeedbackEvent);
             }
         }
         return;
     }
 
-    // Si no es EOS, asumimos que recibimos paquete de la red en toNet$i
+    // Si no es EOS ni feedback, asumimos que recibimos paquete de la red en toNet$i
     cPacket *pkt = check_and_cast<cPacket *>(msg);
     bool congestionMarked = false;
-if (pkt->hasPar("ecn") &&
-    pkt->par("ecn").boolValue()) {
+    if (pkt->hasPar("ecn") && pkt->par("ecn").boolValue()) {
 
-    congestionMarked = true;
-}
+        congestionMarked = true;
+        EV << "TransportRx: packet received with ECN mark\n";
+    }
     packetsReceived++;
 
-    if (buffer.getLength() >= bufferSize) {
+    if (computeRwnd() <= 0) {
         // Búfer lleno — drop y le avisamos a Tx
         droppedPackets++;
         packetDropVector.record(droppedPackets);
@@ -168,7 +155,16 @@ if (pkt->hasPar("ecn") &&
     buffer.insert(pkt);
     bufferSizeVector.record(buffer.getLength());
 
-    // Mandamos feedback por cada paquete recibido
+    // ── Política de feedback (decisión de diseño) ───────────────────────────────────────
+    // TransportRx envía un paquete de feedback packet cada N paquetes de datos.
+    // Si bien en TCP hay un feedback por cada mensaje por piggybacking con el ACK,
+    // nuestro protocolo no cuenta con acks por mensaje, por ende la cantidad de feedback
+    // queda a decisión nuestra como decisión de diseño.
+    // Enviamos un feedback por cada paquete recibido, por dos motivos:
+    // 1) Más fácil de implementar y entender (feedback inmediato)
+    // 2) Máxima información para que Tx pueda reaccionar rápido ante cambios en rw
+    // otra decisión implicaría mayor complejidad y un control menos fino a cambio de
+    // menor overhead de feedback
     sendFeedback(congestionMarked);
 
     if (!endServiceEvent->isScheduled()) {
@@ -182,7 +178,10 @@ void TransportRx::sendNext() {
 
     cChannel *ch = gate("toApp")->getTransmissionChannel();
 
-    scheduleAt(ch->getTransmissionFinishTime(), endServiceEvent);
+    simtime_t time = (ch->isBusy())
+                        ? ch->getTransmissionFinishTime()
+                        : simTime();
+    scheduleAt(time, sendFeedbackEvent);
 
     bufferSizeVector.record(buffer.getLength());
 }
@@ -201,13 +200,12 @@ void TransportRx :: sendFeedback(bool congestionMarked) {
     fb->addPar("ecn") = (kind == 1);
     feedbackQueue.insert(fb);
 
-    // Arrancar el drenaje si no está corriendo
+    // agendar envío del feedback si no hay uno ya agendado
     if (!sendFeedbackEvent->isScheduled()) {
         cChannel *ch = gate("toNet$o")->findTransmissionChannel();
-        simtime_t when = (ch && ch->isBusy()) ? ch->getTransmissionFinishTime() : simTime();
-        scheduleAt(when, sendFeedbackEvent);
+        simtime_t time = (ch->isBusy()) ? ch->getTransmissionFinishTime() : simTime();
+        scheduleAt(time, sendFeedbackEvent);
     }
-
 
     rwndVector.record(rwnd);
     feedbackKindVector.record(kind);
