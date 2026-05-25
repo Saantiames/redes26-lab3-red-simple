@@ -1,0 +1,44 @@
+file 76035 1778534211                                           
+version 3
+run Caso1-3-20260511-21:15:34-8535
+attr configname Caso1
+attr datetime 20260511-21:15:34
+attr datetimef 20260511-211534
+attr experiment Caso1
+attr inifile omnetpp.ini
+attr iterationvars $gi=1.0s
+attr iterationvarsd gi=1.0s
+attr iterationvarsf gi=1.0s-
+attr measurement $gi=1.0s
+attr network Network
+attr processid 8535
+attr repetition 0
+attr replication #0
+attr resultdir results
+attr runnumber 3
+attr seedset 3
+itervar gi 1.0s
+config description "Cuello de botella en el receptor"
+config Network.txToQueueDatarate 1Mbps
+config Network.queueToRxDatarate 1Mbps
+config Network.nodeRx.rxToSinkDatarate 0.5Mbps
+config network Network
+config sim-time-limit 200s
+config Network.nodeTx.gen.packetByteSize 12500B
+config *.nodeTx.gen.generationInterval exponential(1.0s)
+config Network.nodeTx.txBuffer.bufferSize 2000000
+config Network.queue.bufferSize 200
+config Network.nodeRx.rxBuffer.bufferSize 200
+config Network.gen.generationInterval exponential(0.001)
+config Network.queue.serviceTime exponential(0.001)
+
+vector 0 Network.nodeTx.gen packetGen ETV
+0	1229 5400 1 2303 0.800282390893 199.858374006555 218 1 1 218 218
+vector 1 Network.nodeTx.txBuffer bufferSize ETV
+1	6629 21056 2 2308 0.800282390893 199.958374006555 850 0 2 221 223
+vector 2 Network.queue bufferSize ETV
+2	27685 21036 7 2310 0.900382390893 199.958474006555 849 0 1 218 218
+vector 3 Network.nodeRx.rxBuffer bufferSize ETV
+3	48721 20543 12 2307 1.000482390893 199.90417239976 829 0 3 235 253
+vector 4 Network.nodeRx.sink Delay ETV
+4	69264 6771 16 2306 1.200482390893 199.90417239976 217 0.4002 0.937425451395 92.83793569065 41.00532646514
