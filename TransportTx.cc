@@ -56,6 +56,10 @@ private:
     int           inFlight;  // paquetes mandados pero todavía no confirmados
     double        ssthresh;
 
+    // ── Control para SlowStart ─────────────────────────────────────────
+    bool          looses;
+
+
     // ── Instrumentación ──────────────────────────────────────
     cOutVector    packetDropVector;
     cOutVector    ssthreshVector;
@@ -102,6 +106,7 @@ void TransportTx::initialize() {
     cwnd     = 1.0;
     rwnd     = 1;
     inFlight = 0;
+    looses = false;
 
     endServiceEvent = new cMessage("endService");
 
@@ -195,15 +200,19 @@ void TransportTx::onFeedback(cPacket *fb) {
     // Actualizamos cwnd basado en señal de congestión
     // nota: usamos EV para debug
     if (fb->getKind() == 1) {
+        // Actualizamos looses (Registramos primer pérdida
+        looses = true;
+
         // MD
         cwnd = std::max(1.0, cwnd / 2.0);
         EV << "TransportTx [CONGESTION] cwnd → " << cwnd << "\n";
-    } else {
+
+    } else if (looses) { // Caso de que ya hubo primer pérdida
         // AI
-        // Esto está raro porque hace un +1 siempre
-        // idealmente estaría bueno tener un treshold como en Tahoe
-        // y crecer exponencialmente hasta ese treshold
         cwnd = cwnd + (1.0 / cwnd);
+        EV << "TransportTx [OK] cwnd → " << cwnd << "\n";
+    } else { // Caso de que no hubo primer pérdida
+        cwnd = cwnd + 1.0;
         EV << "TransportTx [OK] cwnd → " << cwnd << "\n";
     }
 
