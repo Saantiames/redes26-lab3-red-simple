@@ -58,6 +58,7 @@ private:
 
     // ── Instrumentación ──────────────────────────────────────
     cOutVector    packetDropVector;
+    cOutVector    ssthreshVector;
     cOutVector    rwndVector;
     cOutVector    cwndVector;
     cOutVector    inFlightVector;
