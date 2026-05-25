@@ -74,9 +74,9 @@ protected:
     virtual void handleMessage(cMessage *msg);
 
 private:
-    int  computeRwnd() const { return bufferSize - buffer.getLength(); }
+    int  computeRwnd() const { return bufferSize - buffer.getLength(); };
     void sendNext();
-    void sendFeedback();
+    void sendFeedback(bool congestionMarked);
 };
 
 Define_Module(TransportRx);
@@ -143,7 +143,7 @@ if (pkt->hasPar("ecn") &&
     bufferSizeVector.record(buffer.getLength());
 
     // Mandamos feedback por cada paquete recibido
-    sendFeedback();
+    sendFeedback(false);
 
     if (!endServiceEvent->isScheduled()) {
         scheduleAt(simTime(), endServiceEvent);
