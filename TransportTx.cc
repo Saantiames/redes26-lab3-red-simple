@@ -55,9 +55,8 @@ private:
     double        cwnd;      // ventana de congestión (paquetes) — mantenida localmente
     int           inFlight;  // paquetes mandados pero todavía no confirmados
     double        ssthresh;
-
-    // ── Control para SlowStart ─────────────────────────────────────────
-    bool          looses;
+    // agregar en la clase privada:
+    bool inCongestion;
 
 
     // ── Instrumentación ──────────────────────────────────────
@@ -106,7 +105,7 @@ void TransportTx::initialize() {
     cwnd     = 1.0;
     rwnd     = 1;
     inFlight = 0;
-    looses = false;
+    inCongestion = false;
 
     endServiceEvent = new cMessage("endService");
 
@@ -199,21 +198,24 @@ void TransportTx::onFeedback(cPacket *fb) {
     // Actualizamos cwnd basado en señal de congestión
     // nota: usamos EV para debug
     if (fb->getKind() == 1) {
-        // Actualizamos looses (Registramos primer pérdida
-        looses = true;
+        double oldcwnd = cwnd;
+        cwnd     = std::max(1.0, cwnd / 2.0);
+        if (!inCongestion) {        // ? solo MD una vez por episodio
+            inCongestion = true;
+            ssthresh = std::max(1.0, oldcwnd / 2.0);
+            EV << "TransportTx [CONGESTION] cwnd → " << cwnd << "\n";
+        }
 
-        // MD
-        ssthresh = std::max(1.0, cwnd / 2.0);
-        cwnd = std::max(1.0, cwnd / 2.0);
-        EV << "TransportTx [CONGESTION] cwnd → " << cwnd << "\n";
-
-    } else if (looses) { // Caso de que ya hubo primer pérdida
-        // AI
-        cwnd = cwnd + (1.0 / cwnd);
-        EV << "TransportTx [OK] cwnd → " << cwnd << "\n";
-    } else { // Caso de que no hubo primer pérdida
-        cwnd = cwnd + 1.0;
-        EV << "TransportTx [OK] cwnd → " << cwnd << "\n";
+    } else if (cwnd < ssthresh) {
+        // Slow Start: crecimiento exponencial
+        inCongestion = false;
+        cwnd += 1.0;
+        EV << "TransportTx [SLOW START] cwnd?" << cwnd << "\n";
+    } else {
+        // Congestion Avoidance: AI
+        inCongestion = false;
+        cwnd += (1.0 / cwnd);
+        EV << "TransportTx [CONG AVOID] cwnd?" << cwnd << "\n";
     }
 
     EV << "  rwnd=" << rwnd
