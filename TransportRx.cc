@@ -166,7 +166,7 @@ void TransportRx::sendNext() {
 //   kind       = 0 (OK) o 1 (congestionado)
 void TransportRx :: sendFeedback(bool congestionMarked) {
     int rwnd = computeRwnd();         // slots libres en el búfer
-    int kind = (buffer.getLength() >= congestionThreshold || congestionMarked) ? 1 : 0;
+    int kind = congestionMarked ? 1 : 0;
 
     cPacket *fb = new cPacket("feedback");
     fb->setByteLength(rwnd);          // codificamos rwnd en el campo length

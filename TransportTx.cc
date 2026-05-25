@@ -144,6 +144,7 @@ void TransportTx::handleMessage(cMessage *msg) {
     // descarte que es un paquete que tenemos que enviar de la app y vamos
     // a intentar guardarlo en el buffer
     cPacket *pkt = check_and_cast<cPacket *>(msg);
+    pkt->setKind(1);
     buffer.insert(pkt);
 
     // Empezamos a mandar si el canal esta quieto
@@ -177,8 +178,6 @@ void TransportTx::sendOnePacket() {
     simtime_t txFinish =
         gate("toNet$o")->getTransmissionChannel()->getTransmissionFinishTime();
     scheduleAt(txFinish, endServiceEvent);
-
-    inFlightVector.record(inFlight);
 }
 
 // ── onFeedback ───────────────────────────────────────────────
