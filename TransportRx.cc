@@ -143,7 +143,7 @@ if (pkt->hasPar("ecn") &&
     bufferSizeVector.record(buffer.getLength());
 
     // Mandamos feedback por cada paquete recibido
-    sendFeedback(false);
+    sendFeedback(congestionMarked);
 
     if (!endServiceEvent->isScheduled()) {
         scheduleAt(simTime(), endServiceEvent);
@@ -166,13 +166,13 @@ void TransportRx::sendNext() {
 //   kind       = 0 (OK) o 1 (congestionado)
 void TransportRx :: sendFeedback(bool congestionMarked) {
     int rwnd = computeRwnd();         // slots libres en el búfer
-    int kind = (buffer.getLength() >= congestionThreshold) ? 1 : 0;
+    int kind = (buffer.getLength() >= congestionThreshold || congestionMarked) ? 1 : 0;
 
     cPacket *fb = new cPacket("feedback");
     fb->setByteLength(rwnd);          // codificamos rwnd en el campo length
     fb->setKind(kind);                // codificamos señal de congestión en kind
     
-        fb->addPar("ecn") = true;
+        fb->addPar("ecn") = (kind == 1);
     
     send(fb, "toNet$o");
 
@@ -186,15 +186,3 @@ void TransportRx :: sendFeedback(bool congestionMarked) {
 }
 
 #endif /* TRANSPORT_RX */
-
-
-
-
-
-
-
-
-
-
-
-
