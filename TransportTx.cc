@@ -46,6 +46,7 @@ private:
     // ── Búfer Tx ────────────────────────────────────────────
     cPacketQueue  buffer;
     long          droppedPackets;
+    int           bufferSize;
 
     // ── Channel service event ────────────────────────────────
     cMessage     *endServiceEvent;
@@ -97,6 +98,7 @@ TransportTx::~TransportTx() {
 void TransportTx::initialize() {
     ssthresh   = par("ssthresh");    // umbral inicial, configurable en omnetpp.ini
     buffer.setName("txBuffer");
+    bufferSize = par("bufferSize");
 
     // Arrancamos conservadores hasta que llegue el primer paquete
     cwnd     = 1.0;
@@ -139,7 +141,17 @@ void TransportTx::handleMessage(cMessage *msg) {
     // descarte que es un paquete que tenemos que enviar de la app y vamos
     // a intentar guardarlo en el buffer
     cPacket *pkt = check_and_cast<cPacket *>(msg);
-    buffer.insert(pkt);
+
+    if (buffer.getLength() >= bufferSize) {
+            droppedPackets++;
+            packetDropVector.record(droppedPackets);
+            delete pkt; // Descartamos el paquete para no perder memoria
+            return;     // Cortamos la ejecución
+        }
+    else {
+        buffer.insert(pkt);
+    }
+
 
     // Empezamos a mandar si el canal esta quieto
     if (!endServiceEvent->isScheduled()) {
