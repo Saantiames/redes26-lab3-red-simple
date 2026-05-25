@@ -64,7 +64,6 @@ private:
     cOutVector    packetDropVector;
     cOutVector    rwndVector;
     cOutVector    feedbackKindVector;
-
 public:
     TransportRx();
     virtual ~TransportRx();
@@ -123,6 +122,12 @@ void TransportRx::handleMessage(cMessage *msg) {
 
     // Si no es EOS, asumimos que recibimos paquete de la red en toNet$i
     cPacket *pkt = check_and_cast<cPacket *>(msg);
+    bool congestionMarked = false;
+if (pkt->hasPar("ecn") &&
+    pkt->par("ecn").boolValue()) {
+
+    congestionMarked = true;
+}
     packetsReceived++;
 
     if (buffer.getLength() >= bufferSize) {
@@ -130,7 +135,7 @@ void TransportRx::handleMessage(cMessage *msg) {
         droppedPackets++;
         packetDropVector.record(droppedPackets);
         delete pkt;
-        sendFeedback();   // rwnd=0, congestión kind=1
+        sendFeedback(congestionMarked);   // rwnd=0, congestión kind=1
         return;
     }
 
@@ -159,15 +164,18 @@ void TransportRx::sendNext() {
 // Manda un paquete de feedback que tiene:
 //   byteLength = rwnd
 //   kind       = 0 (OK) o 1 (congestionado)
-void TransportRx::sendFeedback() {
+void TransportRx :: sendFeedback(bool congestionMarked) {
     int rwnd = computeRwnd();         // slots libres en el búfer
     int kind = (buffer.getLength() >= congestionThreshold) ? 1 : 0;
 
     cPacket *fb = new cPacket("feedback");
     fb->setByteLength(rwnd);          // codificamos rwnd en el campo length
     fb->setKind(kind);                // codificamos señal de congestión en kind
-
+    
+        fb->addPar("ecn") = true;
+    
     send(fb, "toNet$o");
+
 
     rwndVector.record(rwnd);
     feedbackKindVector.record(kind);
