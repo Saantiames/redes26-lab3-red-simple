@@ -199,11 +199,9 @@ void TransportTx::onFeedback(cPacket *fb) {
         cwnd = std::max(1.0, cwnd / 2.0);
         EV << "TransportTx [CONGESTION] cwnd → " << cwnd << "\n";
     } else {
-        // AI
-        // Esto está raro porque hace un +1 siempre
         // idealmente estaría bueno tener un treshold como en Tahoe
         // y crecer exponencialmente hasta ese treshold
-        cwnd = cwnd + 1.0;
+        cwnd = cwnd + (1 / cwnd);
         EV << "TransportTx [OK] cwnd → " << cwnd << "\n";
     }
 
