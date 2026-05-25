@@ -46,7 +46,6 @@ private:
     // ── Búfer Tx ────────────────────────────────────────────
     cPacketQueue  buffer;
     long          droppedPackets;
-    int           bufferSize;
 
     // ── Channel service event ────────────────────────────────
     cMessage     *endServiceEvent;
@@ -98,7 +97,6 @@ TransportTx::~TransportTx() {
 void TransportTx::initialize() {
     ssthresh   = par("ssthresh");    // umbral inicial, configurable en omnetpp.ini
     buffer.setName("txBuffer");
-    bufferSize = par("bufferSize");
 
     // Arrancamos conservadores hasta que llegue el primer paquete
     cwnd     = 1.0;
@@ -141,17 +139,7 @@ void TransportTx::handleMessage(cMessage *msg) {
     // descarte que es un paquete que tenemos que enviar de la app y vamos
     // a intentar guardarlo en el buffer
     cPacket *pkt = check_and_cast<cPacket *>(msg);
-
-    if (buffer.getLength() >= bufferSize) {
-            droppedPackets++;
-            packetDropVector.record(droppedPackets);
-            delete pkt; // Descartamos el paquete para no perder memoria
-            return;     // Cortamos la ejecución
-        }
-    else {
-        buffer.insert(pkt);
-    }
-
+    buffer.insert(pkt);
 
     // Empezamos a mandar si el canal esta quieto
     if (!endServiceEvent->isScheduled()) {
@@ -211,9 +199,11 @@ void TransportTx::onFeedback(cPacket *fb) {
         cwnd = std::max(1.0, cwnd / 2.0);
         EV << "TransportTx [CONGESTION] cwnd → " << cwnd << "\n";
     } else {
+        // AI
+        // Esto está raro porque hace un +1 siempre
         // idealmente estaría bueno tener un treshold como en Tahoe
         // y crecer exponencialmente hasta ese treshold
-        cwnd = cwnd + (1 / cwnd);
+        cwnd = cwnd + (1.0 / cwnd);
         EV << "TransportTx [OK] cwnd → " << cwnd << "\n";
     }
 
