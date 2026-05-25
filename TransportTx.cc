@@ -147,7 +147,8 @@ void TransportTx::handleMessage(cMessage *msg) {
     // descarte que es un paquete que tenemos que enviar de la app y vamos
     // a intentar guardarlo en el buffer
     cPacket *pkt = check_and_cast<cPacket *>(msg);
-    pkt->setKind(1);
+    // inicializamos parametro de congestión en false
+    pkt->addPar("ecn") = false;
     buffer.insert(pkt);
 
     // Empezamos a mandar si el canal esta quieto
@@ -194,7 +195,7 @@ void TransportTx::onFeedback(cPacket *fb) {
     // receptor esta al límite, reducimos la ventana efectiva al mínimo pisible
     // cosa de ralentizar al máximo la emisión, pero sin detenerla por completo
     // y así evitando el problema del deadlock.
-    rwnd = std::max(1, (int) fb->getByteLength(););
+    rwnd = std::max(1, (int) fb->getByteLength());
 
     // Si recibimos confirmación de un paquete, sabemos que no está en vuelo 
     // -> bajamos contador nuestro 

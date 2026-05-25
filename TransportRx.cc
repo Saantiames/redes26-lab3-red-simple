@@ -181,7 +181,7 @@ void TransportRx::sendNext() {
     simtime_t time = (ch->isBusy())
                         ? ch->getTransmissionFinishTime()
                         : simTime();
-    scheduleAt(time, sendFeedbackEvent);
+    scheduleAt(time, endServiceEvent);
 
     bufferSizeVector.record(buffer.getLength());
 }
