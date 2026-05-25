@@ -204,6 +204,7 @@ void TransportTx::onFeedback(cPacket *fb) {
         looses = true;
 
         // MD
+        ssthresh = std::max(1.0, cwnd / 2.0);
         cwnd = std::max(1.0, cwnd / 2.0);
         EV << "TransportTx [CONGESTION] cwnd → " << cwnd << "\n";
 
