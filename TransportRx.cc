@@ -64,6 +64,8 @@ private:
     cOutVector    packetDropVector;
     cOutVector    rwndVector;
     cOutVector    feedbackKindVector;
+    cPacketQueue  feedbackQueue;
+    cMessage     *sendFeedbackEvent;
 public:
     TransportRx();
     virtual ~TransportRx();
@@ -88,6 +90,7 @@ TransportRx::TransportRx()
 
 TransportRx::~TransportRx() {
     cancelAndDelete(endServiceEvent);
+    cancelAndDelete(sendFeedbackEvent);
 }
 
 void TransportRx::initialize() {
@@ -101,6 +104,9 @@ void TransportRx::initialize() {
     packetDropVector.setName("packetDrops");
     rwndVector.setName("rwnd");
     feedbackKindVector.setName("feedbackKind");
+
+    feedbackQueue.setName("feedbackBuffer");
+    sendFeedbackEvent = new cMessage("sendFeedback");
 }
 
 void TransportRx::finish() {
@@ -117,6 +123,26 @@ void TransportRx::handleMessage(cMessage *msg) {
             sendNext();
         }
         bufferSizeVector.record(buffer.getLength());
+        return;
+    }
+
+    else if (msg == sendFeedbackEvent) {
+        if (!feedbackQueue.isEmpty()) {
+            cPacket *fb = (cPacket *) feedbackQueue.pop();
+            EV << "TransportRx: feedback sent — rwnd=" << fb->getByteLength()
+               << "  kind=" << fb->getKind() << "\n";
+            send(fb, "toNet$o");
+
+
+            // Si quedan más, agendamos el próximo
+            if (!feedbackQueue.isEmpty()) {
+                cChannel *ch = gate("toNet$o")->findTransmissionChannel();
+                simtime_t when = (ch && ch->isBusy())
+                                 ? ch->getTransmissionFinishTime()
+                                 : simTime();
+                scheduleAt(when, sendFeedbackEvent);
+            }
+        }
         return;
     }
 
@@ -172,15 +198,21 @@ void TransportRx :: sendFeedback(bool congestionMarked) {
     fb->setByteLength(rwnd);          // codificamos rwnd en el campo length
     fb->setKind(kind);                // codificamos señal de congestión en kind
     
-        fb->addPar("ecn") = (kind == 1);
-    
-    send(fb, "toNet$o");
+    fb->addPar("ecn") = (kind == 1);
+    feedbackQueue.insert(fb);
+
+    // Arrancar el drenaje si no está corriendo
+    if (!sendFeedbackEvent->isScheduled()) {
+        cChannel *ch = gate("toNet$o")->findTransmissionChannel();
+        simtime_t when = (ch && ch->isBusy()) ? ch->getTransmissionFinishTime() : simTime();
+        scheduleAt(when, sendFeedbackEvent);
+    }
 
 
     rwndVector.record(rwnd);
     feedbackKindVector.record(kind);
 
-    EV << "TransportRx: feedback sent — rwnd=" << rwnd
+    EV << "TransportRx: feedback queued — rwnd=" << rwnd
        << "  kind=" << kind
        << "  bufOcc=" << buffer.getLength() << "/" << bufferSize << "\n";
 }
