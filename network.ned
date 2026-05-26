@@ -34,7 +34,7 @@ simple TransportTx
 {
     parameters:
         int bufferSize;
-        double ssthresh = default(1000);
+        double ssthresh = default(200);
         @display("i=block/queue;q=buffer");
     gates:
         input  fromApp;       // paquetes desde el generador

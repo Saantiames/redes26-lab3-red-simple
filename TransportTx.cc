@@ -107,7 +107,7 @@ void TransportTx::initialize() {
     // Decisión de diseño: como no sabemos el tamaño exacto del buffer del 
     // receptor hasta que nos avise, nos parece obligatorio arrancar lo más
     // conservadores posibles: effectiveWindow = 1 (cwnd=1, rwnd=1).
-    cwnd     = 1.0;
+    cwnd     = ssthresh;
     rwnd     = 1;
     inFlight = 0;
     inCongestion = false;
