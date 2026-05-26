@@ -225,3 +225,20 @@ podría anticipar la congestión antes del drop.
 | Herramienta | Para qué se usó | Prompts o interacciones relevantes | Cómo se validaron las respuestas |
 |---|---|---|---|
 | — | — | — | — |
+
+## COMPETICIÓN
+Grupo | goodput (pkt/s) | lossRate (%) | avgDelay (s) | stability (pkt)
+14    | 4.99            | 0            | 49.89        | 7.87
+
+Algunos comentarios sobre lo que muestran las métricas:
+* lossRate = 0% -> los controles de flujo y congestión funcionan bien, no se dropea nada.
+* avgDelay = 49.89s -> muy alto, indica que los paquetes pasan mucho tiempo en los buffers (principalmente el Tx con bufferSize = 2000000)
+* goodput = 4.99 pkt/s -> limitado por el cuello de botella de queueToRxDatarate = 0.5Mbps
+* stability = 7.87 -> ventana bastante estable
+
+El delay alto es el trade-off principal de nuestro diseño: sacrificio de latencia a cambio de cero pérdidas.
+
+### Como ejecutar la competición
+Desde la raíz del repo, con el entorno de OMNeT++ activado:
+`./out/clang-release/lab3-kickstarter -f omnetpp.ini -c Competicion -u Cmdenv`
+El resultado se guarda en results, y son los archivos: Competicion-#0.sca, Competicion-#0.vci y Competicion-#0.vec
