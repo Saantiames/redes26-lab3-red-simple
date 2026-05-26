@@ -84,8 +84,12 @@ void Queue::handleMessage(cMessage *msg) {
         return;
     }
 
+    // decisión de diseño: elegimos manejar la señalización del control de
+    // congestión desde queue.cc: si el buffer esta al 90% de su capacidad, 
+    // marcamos el paquete con un kind = 1. Esto después es recibido por el
+    // receptor, quien le avisa al transmisor.
     if (buffer.getLength() >= threshold) {
-        pkt->par("ecn").setBoolValue(true);
+        pkt->setKind(1);
     }
 
     buffer.insert(pkt);

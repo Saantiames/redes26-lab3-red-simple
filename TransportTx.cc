@@ -147,8 +147,6 @@ void TransportTx::handleMessage(cMessage *msg) {
     // descarte que es un paquete que tenemos que enviar de la app y vamos
     // a intentar guardarlo en el buffer
     cPacket *pkt = check_and_cast<cPacket *>(msg);
-    // inicializamos parametro de congestión en false
-    pkt->addPar("ecn") = false;
     buffer.insert(pkt);
 
     // Empezamos a mandar si el canal esta quieto

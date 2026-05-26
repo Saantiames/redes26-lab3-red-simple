@@ -67,7 +67,7 @@ protected:
 private:
     int  computeRwnd() const { return bufferSize - buffer.getLength(); };
     void sendNext();
-    void sendFeedback(bool congestionMarked);
+    void sendFeedback(int kind);
 };
 
 Define_Module(TransportRx);
@@ -135,12 +135,6 @@ void TransportRx::handleMessage(cMessage *msg) {
 
     // Si no es EOS ni feedback, asumimos que recibimos paquete de la red en toNet$i
     cPacket *pkt = check_and_cast<cPacket *>(msg);
-    bool congestionMarked = false;
-    if (pkt->hasPar("ecn") && pkt->par("ecn").boolValue()) {
-
-        congestionMarked = true;
-        EV << "TransportRx: packet received with ECN mark\n";
-    }
     packetsReceived++;
 
     if (computeRwnd() <= 0) {
@@ -148,13 +142,14 @@ void TransportRx::handleMessage(cMessage *msg) {
         droppedPackets++;
         packetDropVector.record(droppedPackets);
         delete pkt;
-        sendFeedback(congestionMarked);   // rwnd=0, congestión kind=1
-        return;
+    } else {
+        buffer.insert(pkt);
+        bufferSizeVector.record(buffer.getLength());
+
+        if (!endServiceEvent->isScheduled()) {
+            scheduleAt(simTime(), endServiceEvent);
+        }
     }
-
-    buffer.insert(pkt);
-    bufferSizeVector.record(buffer.getLength());
-
     // ── Política de feedback (decisión de diseño) ───────────────────────────────────────
     // TransportRx envía un paquete de feedback packet cada N paquetes de datos.
     // Si bien en TCP hay un feedback por cada mensaje por piggybacking con el ACK,
@@ -165,12 +160,15 @@ void TransportRx::handleMessage(cMessage *msg) {
     // 2) Máxima información para que Tx pueda reaccionar rápido ante cambios en rw
     // otra decisión implicaría mayor complejidad y un control menos fino a cambio de
     // menor overhead de feedback
-    sendFeedback(congestionMarked);
-
-    if (!endServiceEvent->isScheduled()) {
-        scheduleAt(simTime(), endServiceEvent);
-    }
+    // Además, se envía un feedback tanto cuando llega bien un paquete como 
+    // cuando se descarta. Si bien no hay lógica implementada de feedbacks de 
+    // paquetes descartados, hay que avisarle a Tx que el rwnd es 0.
+    // Acá también se enmarca una segunda decisión de diseño: control de
+    // congestión. Si la queue intermedia marcó el paquete con ECN, le avisamos
+    // a Tx que hay congestión. Esto se profundiza en sendFeedback.
+    sendFeedback(pkt->getKind());
 }
+
 
 void TransportRx::sendNext() {
     cPacket *pkt = (cPacket *) buffer.pop();
@@ -186,12 +184,12 @@ void TransportRx::sendNext() {
     bufferSizeVector.record(buffer.getLength());
 }
 
+// Decisión de diseño: estructura del paquete de feedback
 // Manda un paquete de feedback que tiene:
 //   byteLength = rwnd
 //   kind       = 0 (OK) o 1 (congestionado)
-void TransportRx :: sendFeedback(bool congestionMarked) {
+void TransportRx :: sendFeedback(int kind) {
     int rwnd = computeRwnd();         // slots libres en el búfer
-    int kind = congestionMarked ? 1 : 0;
 
     cPacket *fb = new cPacket("feedback");
     fb->setByteLength(rwnd);          // codificamos rwnd en el campo length
