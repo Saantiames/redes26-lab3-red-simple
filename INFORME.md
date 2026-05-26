@@ -151,55 +151,65 @@ Esta es la inicialización de los valores:
 #### Caso 1 (0,1s entre envios)
 
 *![Figura 9: rwnd](/graficos/Parte%202%20(con%20control)/Caso%201/0,1s-rwnd.png)*
-[Ventana del receptor]
+[Figura 9: Ventana del receptor]
+
+
 *![Figura 10: cwnd](/graficos/Parte%202%20(con%20control)/Caso%201/0,1s-cwnd.png)*
-[Ventana de congestion]
+[Figura 10: Ventana de congestion]
+
+
 *![Figura 11: Effective Window](/graficos/Parte%202%20(con%20control)/Caso%201/0,1s-effectiveWindow.png)*
+[Figura 11: Ventana efectiva]
+
+
 *![Figura 12: In Flight](/graficos/Parte%202%20(con%20control)/Caso%201/0,1s-inFlight.png)*
-<!-- Interpretar: ¿qué variable limita effectiveWindow, rwnd o cwnd? ¿Se observa el patrón
-     AIMD en cwnd? ¿Cuándo actúa cada mecanismo? -->
+[Figura 12: Paquetes en vuelo]
 
-*[Figura 6: Evolución de rwnd, cwnd, effectiveWindow e inFlight vs. tiempo — Caso 2 con control.]*
+> Se puede ver como la ventana efectiva se posa sobre un 1 constante pues el receptor no es capaz de funcionar al mismo ritmo sin perdida, forzando a que haya un solo paquete en vuelo. 
 
-<!-- Interpretar: ¿cuándo aparecen las señales ECN y cómo reacciona cwnd?
-     ¿Cómo difiere del Caso 1? -->
-
-*[Figura 7: Carga ofrecida vs. carga útil — 4 curvas: Caso 1 sin control, Caso 1 con control,
-  Caso 2 sin control, Caso 2 con control. Ejes: paquetes/s.]*
-
-<!-- Interpretar: comparar las 4 curvas. ¿El control mejora la carga útil? ¿A qué costo?
-     ¿Hay diferencia entre Caso 1 y Caso 2 con control? -->
-
-*[Figura 8: Paquetes descartados con y sin control — Casos 1 y 2.]*
-
-<!-- Interpretar: ¿las pérdidas se eliminan o solo se reducen? ¿En qué caso funciona mejor? -->
-
-### Competición
-
-```
-./lab3-kickstarter -u Cmdenv -c Competicion
-```
-
-| Grupo | goodput (pkt/s) | lossRate (%) | avgDelay (s) | stability (pkt) |
-|---|---|---|---|---|
-| [] | — | — | — | — |
-
-<!-- Describir brevemente qué configuración del algoritmo produjo estos valores y qué
-     trade-off representan (ej: bajo lossRate a costa de mayor avgDelay). -->
 
 ---
 
+#### Caso 2 (0,1s entre envios)
+
+*![Figura 13: rwnd](/graficos/Parte%202%20(con%20control)/Caso%202/0,1s-rwnd.png)*
+[Figura 13: Ventana del receptor]
+
+
+*![Figura 14: cwnd](/graficos/Parte%202%20(con%20control)/Caso%202/0,1s-cwnd.png)*
+[Figura 14: Ventana de congestion]
+
+
+*![Figura 15: Effective Window](/graficos/Parte%202%20(con%20control)/Caso%202/0,1s-effectiveWindow.png)*
+[Figura 15: Ventana efectiva]
+
+
+*![Figura 16: In Flight](/graficos/Parte%202%20(con%20control)/Caso%202/0,1s-InFlight.png)*
+[Figura 16: Paquetes en vuelo]
+
+
+### Competicion
+Grupo | goodput (pkt/s) | lossRate (%) | avgDelay (s) | stability (pkt)
+14    | 4.99            | 0            | 49.89        | 7.87
+
+Algunos comentarios sobre lo que muestran las métricas:
+* lossRate = 0% -> los controles de flujo y congestión funcionan bien, no se dropea nada.
+* avgDelay = 49.89s -> muy alto, indica que los paquetes pasan mucho tiempo en los buffers (principalmente el Tx con bufferSize = 2000000)
+* goodput = 4.99 pkt/s -> limitado por el cuello de botella de queueToRxDatarate = 0.5Mbps
+* stability = 7.87 -> ventana bastante estable
+
+El delay alto es el trade-off principal de nuestro diseño: sacrificio de latencia a cambio de cero pérdidas.
+
+### Como ejecutar la competición
+Desde la raíz del repo, con el entorno de OMNeT++ activado:
+`./out/clang-release/lab3-kickstarter -f omnetpp.ini -c Competicion -u Cmdenv`
+El resultado se guarda en results, y son los archivos: Competicion-#0.sca, Competicion-#0.vci y Competicion-#0.vec
+
 ## 5. Discusión
 
-Los resultados de la Parte 1 confirman que la perdida de paquetes tiene causas distintas según el escenario. En el Caso 1 el `rxBuffer` es el que se llena (Figura 2) porque el Sink no puede consumir los paquetes tan rápido como llegan; se generan entonces paquetes perdidos. Situacion que se revierte en el momento que la tasa de envio se hace mayor. En el Caso 2 ocurre otro escenario critico: la `queue` se satura (Figura 3) por el enlace lento, y el `rxBuffer` queda
-poco cargado. Esta diferencia es la distinción entre control de flujo y control de congestión.
+Los resultados de la Parte 1 confirman que la perdida de paquetes tiene causas distintas según el escenario. En el Caso 1 el `rxBuffer` es el que se llena (Figura 2) porque el Sink no puede consumir los paquetes tan rápido como llegan; se generan entonces paquetes perdidos. Situacion que se revierte en el momento que la tasa de envio se hace mayor. En el Caso 2 ocurre otro escenario critico: la `queue` se satura (Figura 3) por el enlace lento, y el `rxBuffer` queda poco cargado. Esta diferencia es la distinción entre control de flujo y control de congestión.
 
-El mecanismo de ventanas aborda ambos casos con la misma estructura, pero la variable dominante
-difiere. En el Caso 1 es `rwnd` quien frena al transmisor: el receptor anuncia poco espacio y eso
-limita `inFlight` antes de que `cwnd` se reduzca (Figura 5). En el Caso 2 es `cwnd` la que trabaja:
-las señales ECN de la `queue` disparan reducciones multiplicativas que regulan el ritmo de inyección
-(Figura 6). Esto explica por qué el algoritmo funciona en ambos casos pero a través de caminos
-distintos.
+El mecanismo de ventanas adoptado en la Parte 2 del proyecto aborda ambos casos con la misma estructura, pero la variable dominante difiere. En el Caso 1 es `rwnd` quien frena al transmisor (Figura 9): el receptor anuncia poco espacio y eso limita `inFlight` (Figura 12). En el Caso 2 es `cwnd` la que cumple esa funcion: las señales kind de la `queue` disparan reducciones multiplicativas que regulan el ritmo de inyección (Figura 6). Esto explica por qué el algoritmo funciona en ambos casos pero a través de caminos distintos.
 
 **Costos observados.** El control introduce demora adicional porque los paquetes esperan en el
 `txBuffer` hasta que la ventana lo permite (observable en avgDelay de la tabla de Competición).
@@ -225,20 +235,3 @@ podría anticipar la congestión antes del drop.
 | Herramienta | Para qué se usó | Prompts o interacciones relevantes | Cómo se validaron las respuestas |
 |---|---|---|---|
 | — | — | — | — |
-
-## COMPETICIÓN
-Grupo | goodput (pkt/s) | lossRate (%) | avgDelay (s) | stability (pkt)
-14    | 4.99            | 0            | 49.89        | 7.87
-
-Algunos comentarios sobre lo que muestran las métricas:
-* lossRate = 0% -> los controles de flujo y congestión funcionan bien, no se dropea nada.
-* avgDelay = 49.89s -> muy alto, indica que los paquetes pasan mucho tiempo en los buffers (principalmente el Tx con bufferSize = 2000000)
-* goodput = 4.99 pkt/s -> limitado por el cuello de botella de queueToRxDatarate = 0.5Mbps
-* stability = 7.87 -> ventana bastante estable
-
-El delay alto es el trade-off principal de nuestro diseño: sacrificio de latencia a cambio de cero pérdidas.
-
-### Como ejecutar la competición
-Desde la raíz del repo, con el entorno de OMNeT++ activado:
-`./out/clang-release/lab3-kickstarter -f omnetpp.ini -c Competicion -u Cmdenv`
-El resultado se guarda en results, y son los archivos: Competicion-#0.sca, Competicion-#0.vci y Competicion-#0.vec
