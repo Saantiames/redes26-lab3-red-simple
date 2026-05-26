@@ -136,7 +136,7 @@ void TransportRx::handleMessage(cMessage *msg) {
     // Si no es EOS ni feedback, asumimos que recibimos paquete de la red en toNet$i
     cPacket *pkt = check_and_cast<cPacket *>(msg);
     packetsReceived++;
-
+    int kind = pkt->getKind();
     if (computeRwnd() <= 0) {
         // Búfer lleno — drop y le avisamos a Tx
         droppedPackets++;
@@ -166,7 +166,7 @@ void TransportRx::handleMessage(cMessage *msg) {
     // Acá también se enmarca una segunda decisión de diseño: control de
     // congestión. Si la queue intermedia marcó el paquete con ECN, le avisamos
     // a Tx que hay congestión. Esto se profundiza en sendFeedback.
-    sendFeedback(pkt->getKind());
+    sendFeedback(kind);
 }
 
 

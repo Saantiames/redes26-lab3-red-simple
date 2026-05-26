@@ -103,12 +103,10 @@ void TransportTx::initialize() {
     // como implementamos el control de congestión.
     buffer.setName("txBuffer");
 
-    // Arrancamos conservadores hasta que llegue el primer paquete
-    // Decisión de diseño: como no sabemos el tamaño exacto del buffer del 
-    // receptor hasta que nos avise, nos parece obligatorio arrancar lo más
-    // conservadores posibles: effectiveWindow = 1 (cwnd=1, rwnd=1).
+    // Decisión de diseño: inicializamos cwnd en el threshold y rwnd en 200
+    // así arrancamos la red al máximo potencial.
     cwnd     = ssthresh;
-    rwnd     = 1;
+    rwnd     = 200;
     inFlight = 0;
     inCongestion = false;
 
